@@ -1,0 +1,37 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
+backend/.env
+frontend/.env
+
+# Python / Virtual Environment / Cache
+backend/.venv/
+.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Node / Frontend build outputs
+frontend/node_modules/
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Uploaded custom / private datasets (keep synthetic demonstration CSVs)
+backend/datasets/uploaded_*.csv
+
+# Local databases, backups, logs & temporary recovery files
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.bak
+*.log
+*.tmp
+.tmp_*
+recover_mysql_admin.ps1
