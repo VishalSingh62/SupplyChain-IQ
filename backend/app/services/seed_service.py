@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
-from datetime import datetime, timedelta
+import math
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,18 @@ from app.services.auth_service import hash_password
 logger = logging.getLogger("supplychain_iq.seed")
 
 
+def _opt_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    f = float(val)
+    return None if math.isnan(f) or math.isinf(f) else f
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    f = _opt_float(val)
+    return default if f is None else f
+
+
 def _upsert_model_performance(db: Session, task_type: str, bundle: dict[str, Any]) -> None:
     for comp in bundle["comparison"]:
         existing = db.query(ModelPerformance).filter(ModelPerformance.model_key == comp["model_key"]).first()
@@ -69,18 +82,18 @@ def _upsert_model_performance(db: Session, task_type: str, bundle: dict[str, Any
         existing.training_status = "Trained"
         existing.dataset_source = bundle.get("dataset_source", SYNTHETIC_LABEL)
         existing.sample_count = int(bundle.get("sample_count", 0))
-        existing.mae = comp.get("mae")
-        existing.rmse = comp.get("rmse")
-        existing.mape = comp.get("mape")
-        existing.r2_score = comp.get("r2_score")
-        existing.accuracy = comp.get("accuracy")
-        existing.precision_score = comp.get("precision_score")
-        existing.recall_score = comp.get("recall_score")
-        existing.f1_score = comp.get("f1_score")
-        existing.roc_auc = comp.get("roc_auc")
+        existing.mae = _opt_float(comp.get("mae"))
+        existing.rmse = _opt_float(comp.get("rmse"))
+        existing.mape = _opt_float(comp.get("mape"))
+        existing.r2_score = _opt_float(comp.get("r2_score"))
+        existing.accuracy = _opt_float(comp.get("accuracy"))
+        existing.precision_score = _opt_float(comp.get("precision_score"))
+        existing.recall_score = _opt_float(comp.get("recall_score"))
+        existing.f1_score = _opt_float(comp.get("f1_score"))
+        existing.roc_auc = _opt_float(comp.get("roc_auc"))
         existing.feature_importance_json = bundle.get("shap_summary", [])
-        existing.training_duration_sec = float(comp.get("duration_sec", 0.0))
-        existing.last_trained_at = datetime.utcnow()
+        existing.training_duration_sec = _safe_float(comp.get("duration_sec"), 0.0)
+        existing.last_trained_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def ensure_seeded_and_trained(db: Session, force_retrain: bool = False) -> dict[str, Any]:
@@ -386,9 +399,13 @@ def ensure_seeded_and_trained(db: Session, force_retrain: bool = False) -> dict[
     if demand_bundle is not None and (demand_trained or db.query(ModelPerformance).filter(ModelPerformance.task_type == "regression").count() == 0):
         _upsert_model_performance(db, "regression", demand_bundle)
     if demand_bundle is not None and (demand_trained or db.query(DemandForecast).count() == 0):
-        demand_df = _load_demand_df_from_db(db)
-        if not demand_df.empty:
-            _refresh_demand_forecasts(db, demand_df, demand_bundle)
+        try:
+            demand_df = _load_demand_df_from_db(db)
+            if not demand_df.empty:
+                _refresh_demand_forecasts(db, demand_df, demand_bundle)
+        except Exception as exc:
+            db.rollback()
+            logger.exception("Pre-computing demand forecast cache failed (non-fatal): %s", exc)
 
     inv_bundle = _safe_load(load_inventory_bundle)
     inv_trained = False
@@ -558,8 +575,9 @@ def _score_and_persist_inventory(db: Session, inv_bundle: dict[str, Any]) -> Non
 
 def _refresh_demand_forecasts(db: Session, demand_df: pd.DataFrame, demand_bundle: dict[str, Any]) -> None:
     db.query(DemandForecast).delete()
-    # Persist 30-day aggregate forecasts per product for fast dashboard & report queries
-    products = db.query(Product).all()
+    # Persist 30-day aggregate forecasts per product (warehouse_id=None denotes network-wide rollup)
+    products = db.query(Product).order_by(Product.id).all()
+    forecast_rows: list[DemandForecast] = []
     for prod in products:
         sub = demand_df[demand_df["sku"] == prod.sku]
         if sub.empty:
@@ -567,18 +585,23 @@ def _refresh_demand_forecasts(db: Session, demand_df: pd.DataFrame, demand_bundl
         res = forecast_future_demand(sub, demand_bundle, horizon_days=30)
         for pt in res["series"]:
             if pt["actual_demand"] is None:
-                db.add(
+                pred_val = _safe_float(pt.get("predicted_demand"), 0.0)
+                low_val = _safe_float(pt.get("lower_bound"), 0.0)
+                high_val = _safe_float(pt.get("upper_bound"), pred_val)
+                forecast_rows.append(
                     DemandForecast(
-                        product_id=prod.id,
+                        product_id=int(prod.id),
                         warehouse_id=None,
                         forecast_date=pt["date"],
                         horizon_days=30,
-                        model_name=res["selected_model"],
-                        predicted_demand=pt["predicted_demand"],
-                        lower_bound=pt["lower_bound"] or 0.0,
-                        upper_bound=pt["upper_bound"] or pt["predicted_demand"],
+                        model_name=str(res["selected_model"])[:64],
+                        predicted_demand=pred_val,
+                        lower_bound=low_val,
+                        upper_bound=max(low_val, high_val),
                     )
                 )
+    if forecast_rows:
+        db.bulk_save_objects(forecast_rows)
     db.flush()
 
 

@@ -357,14 +357,14 @@ def forecast_future_demand(
 
         n_series = max(1, len(keys_order))
         total_pred = float(np.sum(preds))
-        margin = 1.645 * residual_std * np.sqrt(n_series) * np.sqrt(1.0 + h / 30.0)
+        margin = float(1.645 * residual_std * np.sqrt(n_series) * np.sqrt(1.0 + h / 30.0))
         future_records.append(
             {
                 "date": target_date.date(),
                 "actual_demand": None,
-                "predicted_demand": round(total_pred, 2),
-                "lower_bound": round(max(0.0, total_pred - margin), 2),
-                "upper_bound": round(total_pred + margin, 2),
+                "predicted_demand": float(round(total_pred, 2)),
+                "lower_bound": float(round(max(0.0, total_pred - margin), 2)),
+                "upper_bound": float(round(total_pred + margin, 2)),
             }
         )
 

@@ -64,6 +64,10 @@ def test_demand_and_inventory_ml_and_optimization(tmp_path: Path):
     fc = forecast_future_demand(sub_df[sub_df["sku"] == "SKU-1001"], bundle, horizon_days=14)
     future_pts = [p for p in fc["series"] if p["actual_demand"] is None]
     assert len(future_pts) == 14
+    for pt in future_pts:
+        assert type(pt["predicted_demand"]) is float
+        assert type(pt["lower_bound"]) is float
+        assert type(pt["upper_bound"]) is float
 
     inv_df = pd.DataFrame(
         [
@@ -110,10 +114,19 @@ def test_end_to_end_api_workflows(tmp_path: Path, monkeypatch):
 
     # Re-bind engine/SessionLocal for isolated test DB
     import app.database as db_mod
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, event
     from sqlalchemy.orm import sessionmaker
 
     test_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+
+    @event.listens_for(test_engine, "before_cursor_execute")
+    def _reject_numpy_scalars(_conn, _cursor, _stmt, parameters, _ctx, executemany):
+        rows = parameters if executemany else [parameters]
+        for row in rows:
+            vals = row.values() if isinstance(row, dict) else (row if isinstance(row, (list, tuple)) else [row])
+            for val in vals:
+                assert not isinstance(val, np.generic), f"Unadapted NumPy scalar {type(val)} passed to DB!"
+
     db_mod.engine = test_engine
     db_mod.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 
@@ -232,3 +245,14 @@ def test_end_to_end_api_workflows(tmp_path: Path, monkeypatch):
         )
         assert up_resp.status_code == 200
         assert up_resp.json()["rows_processed"] == 1
+
+        # 12. Idempotent seed verification (repeated startup does not duplicate rows)
+        from app.models.entities import DemandForecast, Product
+        from app.services.seed_service import ensure_seeded_and_trained
+        with db_mod.SessionLocal() as db:
+            prod_count_before = db.query(Product).count()
+            fc_count_before = db.query(DemandForecast).count()
+            assert fc_count_before == prod_count_before * 30
+            ensure_seeded_and_trained(db, force_retrain=False)
+            assert db.query(Product).count() == prod_count_before
+            assert db.query(DemandForecast).count() == fc_count_before
