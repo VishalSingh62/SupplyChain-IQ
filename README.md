@@ -189,19 +189,20 @@ npm test
 
 ## Deployment
 
-- **Backend (Render via [render.yaml](render.yaml))**:
-  1. Create a Web Service or Blueprint on Render pointing to `VishalSingh62/SupplyChain-IQ` (`rootDir: backend`).
-  2. Configure environment variables: `DATABASE_URL` (your hosted MySQL 8.0 connection string; `mysql://` is automatically normalized to `mysql+pymysql://`), `JWT_SECRET_KEY`, and `CORS_ORIGINS` (including your Vercel and Streamlit URLs).
-  3. Build & start commands from `render.yaml`:
-     - Build: `pip install --upgrade pip && pip install -r requirements.txt`
-     - Start: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-     - Health check: `/api/health`
-- **Streamlit UI (Streamlit Community Cloud)**:
+- **Backend + Free PostgreSQL + Streamlit (Render 1-Click Blueprint via [render.yaml](render.yaml))**:
+  1. Open `https://render.com/deploy?repo=https://github.com/VishalSingh62/SupplyChain-IQ`.
+  2. Render automatically provisions **Free PostgreSQL (`supplychain-iq-db`)**, **FastAPI (`supplychain-iq-api`)**, and **Streamlit (`supplychain-iq-streamlit`)** and wires `DATABASE_URL`, `JWT_SECRET_KEY`, `CORS_ORIGINS`, and `API_BASE_URL` automatically.
+  3. Build & start commands:
+     - API Build: `pip install --upgrade pip && pip install -r requirements.txt`
+     - API Start: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT` (health check `/api/health`)
+     - Streamlit Build: `pip install --upgrade pip && pip install -r requirements-streamlit.txt`
+     - Streamlit Start: `streamlit run streamlit_app.py --server.port $PORT --server.address 0.0.0.0` (health check `/_stcore/health`)
+- **Streamlit UI (Alternative: Streamlit Community Cloud)**:
   1. Go to [share.streamlit.io](https://share.streamlit.io) → **New app**.
   2. Select Repository: `VishalSingh62/SupplyChain-IQ`, Branch: `main`, Main file path: `streamlit_app.py`.
   3. Under **Advanced settings → Secrets**, add:
      ```toml
-     API_BASE_URL = "https://your-supplychain-iq-api.onrender.com"
+     API_BASE_URL = "https://supplychain-iq-api.onrender.com"
      ```
 - **React Frontend (Vercel)**: Deploy `frontend/` with `VITE_API_BASE_URL` pointing to your Render backend URL (`frontend/vercel.json` handles SPA routing).
-- **Database**: Hosted MySQL 8.0 (e.g., Aiven, Railway, AWS RDS).
+- **Databases Supported**: PostgreSQL (default on Render free tier) or MySQL 8.0 (local & hosted MySQL via `mysql://` or `mysql+pymysql://`).

@@ -289,7 +289,9 @@ def ensure_seeded_and_trained(db: Session, force_retrain: bool = False) -> dict[
         db.add_all(inv_objects)
         db.flush()
 
-        # Insert Orders, OrderItems, and Shipments
+        # Insert Orders, OrderItems, and Shipments in batches for fast cloud DB seeding
+        order_objs: list[Order] = []
+        ship_meta: list[tuple[Any, Product, Warehouse, datetime, datetime, datetime, datetime | None, float]] = []
         for row in ship_df.itertuples(index=False):
             prod = prod_map[row.sku]
             wh = wh_map[row.warehouse_code]
@@ -311,10 +313,16 @@ def ensure_seeded_and_trained(db: Session, force_retrain: bool = False) -> dict[
                 customer_city=row.destination_city,
                 data_source=SYNTHETIC_LABEL,
             )
-            db.add(order)
-            db.flush()
+            order_objs.append(order)
+            ship_meta.append((row, prod, wh, order_dt, shipped_dt, expected_dt, delivered_dt, line_total))
 
-            db.add(
+        db.add_all(order_objs)
+        db.flush()
+
+        order_items = []
+        shipments = []
+        for order, (row, prod, wh, _odt, shipped_dt, expected_dt, delivered_dt, line_total) in zip(order_objs, ship_meta):
+            order_items.append(
                 OrderItem(
                     order_id=order.id,
                     product_id=prod.id,
@@ -324,7 +332,7 @@ def ensure_seeded_and_trained(db: Session, force_retrain: bool = False) -> dict[
                     line_total=line_total,
                 )
             )
-            db.add(
+            shipments.append(
                 Shipment(
                     tracking_number=row.tracking_number,
                     order_id=order.id,
@@ -352,35 +360,59 @@ def ensure_seeded_and_trained(db: Session, force_retrain: bool = False) -> dict[
                     is_simulated=True,
                 )
             )
+        db.bulk_save_objects(order_items)
+        db.bulk_save_objects(shipments)
 
         db.commit()
         logger.info("Initial data seeded successfully.")
 
-    # 4. Train or load ML models and persist performance metrics
-    demand_bundle = None if force_retrain else load_demand_bundle(artifacts_dir)
+    # 4. Load or train ML models and ensure DB metrics & predictions are populated
+    def _safe_load(loader):
+        if force_retrain:
+            return None
+        try:
+            return loader(artifacts_dir)
+        except Exception as exc:
+            logger.warning("Artifact load failed (%s); retraining from database.", exc)
+            return None
+
+    demand_bundle = _safe_load(load_demand_bundle)
+    demand_trained = False
     if demand_bundle is None:
         demand_df = _load_demand_df_from_db(db)
         if not demand_df.empty:
             demand_bundle = train_demand_models(demand_df, artifacts_dir, dataset_source=SYNTHETIC_LABEL)
-            _upsert_model_performance(db, "regression", demand_bundle)
+            demand_trained = True
+    if demand_bundle is not None and (demand_trained or db.query(ModelPerformance).filter(ModelPerformance.task_type == "regression").count() == 0):
+        _upsert_model_performance(db, "regression", demand_bundle)
+    if demand_bundle is not None and (demand_trained or db.query(DemandForecast).count() == 0):
+        demand_df = _load_demand_df_from_db(db)
+        if not demand_df.empty:
             _refresh_demand_forecasts(db, demand_df, demand_bundle)
 
-    inv_bundle = None if force_retrain else load_inventory_bundle(artifacts_dir)
+    inv_bundle = _safe_load(load_inventory_bundle)
+    inv_trained = False
     if inv_bundle is None:
         inv_df = _load_inventory_df_from_db(db)
         if not inv_df.empty:
             inv_bundle = train_inventory_models(inv_df, artifacts_dir, dataset_source=SYNTHETIC_LABEL)
-            _upsert_model_performance(db, "classification", inv_bundle)
-            _score_and_persist_inventory(db, inv_bundle)
-            _generate_initial_replenishment(db)
+            inv_trained = True
+    if inv_bundle is not None and (inv_trained or db.query(ModelPerformance).filter(ModelPerformance.model_key == "inventory_xgboost").count() == 0):
+        _upsert_model_performance(db, "classification", inv_bundle)
+    if inv_bundle is not None and (inv_trained or db.query(ReplenishmentRecommendation).count() == 0):
+        _score_and_persist_inventory(db, inv_bundle)
+        _generate_initial_replenishment(db)
 
-    deliv_bundle = None if force_retrain else load_delivery_bundle(artifacts_dir)
+    deliv_bundle = _safe_load(load_delivery_bundle)
+    deliv_trained = False
     if deliv_bundle is None:
         ship_df = _load_shipments_df_from_db(db)
         if not ship_df.empty:
             deliv_bundle = train_delivery_models(ship_df, artifacts_dir, dataset_source=SYNTHETIC_LABEL)
-            _upsert_model_performance(db, "classification", deliv_bundle)
-            _score_active_shipments(db, deliv_bundle)
+            deliv_trained = True
+    if deliv_bundle is not None and (deliv_trained or db.query(ModelPerformance).filter(ModelPerformance.model_key == "delivery_xgboost").count() == 0):
+        _upsert_model_performance(db, "classification", deliv_bundle)
+        _score_active_shipments(db, deliv_bundle)
 
     if db.query(Notification).count() == 0:
         _generate_risk_notifications(db)

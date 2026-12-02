@@ -16,6 +16,14 @@ def test_normalize_hosted_mysql_ssl_uri():
     assert "ssl" in args
 
 
+def test_normalize_postgres_uri():
+    uri, args = normalize_mysql_connect_args(
+        "postgresql+psycopg2://user:pass@dpg-xyz.oregon-postgres.render.com/supplychain_iq?sslmode=require"
+    )
+    assert "sslmode=require" in uri
+    assert args == {}
+
+
 def test_alembic_migration_creates_all_supplychain_tables(tmp_path: Path, monkeypatch):
     db_file = tmp_path / "alembic_verify.db"
     uri = f"sqlite:///{db_file}"

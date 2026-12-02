@@ -13,7 +13,7 @@ class Base(DeclarativeBase):
 
 
 def normalize_mysql_connect_args(uri: str) -> tuple[str, dict]:
-    """Strip driver-unsupported SSL query params (e.g. ?ssl-mode=REQUIRED) and map to PyMySQL connect_args."""
+    """Normalize SQLite, PostgreSQL, and hosted MySQL SSL query params into driver-safe URI and connect_args."""
     connect_args: dict = {}
     if uri.startswith("sqlite"):
         connect_args["check_same_thread"] = False
@@ -21,6 +21,14 @@ def normalize_mysql_connect_args(uri: str) -> tuple[str, dict]:
 
     parts = urlsplit(uri)
     params = dict(parse_qsl(parts.query, keep_blank_values=True))
+
+    if parts.scheme.startswith("postgresql"):
+        if "ssl-mode" in params and "sslmode" not in params:
+            params["sslmode"] = params.pop("ssl-mode").lower()
+        clean_query = urlencode(params)
+        clean_uri = urlunsplit((parts.scheme, parts.netloc, parts.path, clean_query, parts.fragment))
+        return clean_uri, connect_args
+
     ssl_mode = (params.pop("ssl-mode", None) or params.pop("sslmode", None) or params.pop("ssl", None) or "").lower()
 
     if ssl_mode and ssl_mode not in ("disabled", "disable", "false", "0", "none"):

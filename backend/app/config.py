@@ -42,6 +42,10 @@ class Settings(BaseSettings):
             url = self.DATABASE_URL.strip()
             if url.startswith("mysql://"):
                 return "mysql+pymysql://" + url[len("mysql://") :]
+            if url.startswith("postgres://"):
+                return "postgresql+psycopg2://" + url[len("postgres://") :]
+            if url.startswith("postgresql://"):
+                return "postgresql+psycopg2://" + url[len("postgresql://") :]
             return url
         user = quote_plus(self.MYSQL_USER)
         password = quote_plus(self.MYSQL_PASSWORD)
