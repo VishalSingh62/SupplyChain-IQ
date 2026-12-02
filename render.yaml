@@ -21,3 +21,16 @@ services:
         value: artifacts
       - key: DATASETS_DIR
         value: datasets
+
+  - type: web
+    name: supplychain-iq-streamlit
+    runtime: python
+    buildCommand: pip install --upgrade pip && pip install -r requirements-streamlit.txt
+    startCommand: streamlit run streamlit_app.py --server.port $PORT --server.address 0.0.0.0
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: API_BASE_URL
+        fromService:
+          type: web
+          name: supplychain-iq-api
+          property: url
