@@ -246,8 +246,8 @@ def test_end_to_end_api_workflows(tmp_path: Path, monkeypatch):
         assert up_resp.status_code == 200
         assert up_resp.json()["rows_processed"] == 1
 
-        # 12. Idempotent seed verification (repeated startup does not duplicate rows)
-        from app.models.entities import DemandForecast, Product
+        # 12. Idempotent seed & strict native-Python-type verification (PostgreSQL safe)
+        from app.models.entities import DemandForecast, Inventory, Product, ReplenishmentRecommendation, Shipment
         from app.services.seed_service import ensure_seeded_and_trained
         with db_mod.SessionLocal() as db:
             prod_count_before = db.query(Product).count()
@@ -256,3 +256,16 @@ def test_end_to_end_api_workflows(tmp_path: Path, monkeypatch):
             ensure_seeded_and_trained(db, force_retrain=False)
             assert db.query(Product).count() == prod_count_before
             assert db.query(DemandForecast).count() == fc_count_before
+
+            for fc_row in db.query(DemandForecast).limit(50).all():
+                assert type(fc_row.predicted_demand) is float
+                assert type(fc_row.lower_bound) is float
+                assert type(fc_row.upper_bound) is float
+            for inv_row in db.query(Inventory).limit(20).all():
+                assert type(inv_row.stockout_probability) is float
+                assert type(inv_row.risk_score) is float
+            for rec_row in db.query(ReplenishmentRecommendation).limit(20).all():
+                assert type(rec_row.potential_savings) is float
+                assert type(rec_row.eoq) is int
+            for ship_row in db.query(Shipment).limit(20).all():
+                assert type(ship_row.delay_probability) is float

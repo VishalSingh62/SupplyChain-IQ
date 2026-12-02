@@ -564,12 +564,12 @@ def _score_and_persist_inventory(db: Session, inv_bundle: dict[str, Any]) -> Non
     )
     scored = score_inventory_dataframe(inv_df, inv_bundle)
     for (inv, _prod), res in zip(rows, scored):
-        inv.stockout_probability = res["stockout_probability"]
-        inv.risk_score = res["risk_score"]
-        inv.risk_level = res["risk_level"]
+        inv.stockout_probability = _safe_float(res["stockout_probability"])
+        inv.risk_score = _safe_float(res["risk_score"])
+        inv.risk_level = str(res["risk_level"])
         inv.estimated_stockout_date = res["estimated_stockout_date"]
-        inv.excess_units = res["excess_units"]
-        inv.status = res["status"]
+        inv.excess_units = int(res["excess_units"])
+        inv.status = str(res["status"])
     db.flush()
 
 
@@ -628,19 +628,19 @@ def _generate_initial_replenishment(db: Session) -> None:
         if opt["recommended_order_qty"] > 0 or opt["urgency"] in ("Critical", "High"):
             db.add(
                 ReplenishmentRecommendation(
-                    product_id=prod.id,
-                    warehouse_id=inv.warehouse_id,
-                    current_stock=inv.quantity_on_hand,
-                    optimal_stock=opt["optimal_stock"],
-                    reorder_point=opt["reorder_point"],
-                    safety_stock=opt["safety_stock"],
-                    eoq=opt["eoq"],
-                    recommended_order_qty=opt["recommended_order_qty"],
-                    estimated_holding_cost=opt["estimated_holding_cost"],
-                    estimated_shortage_cost=opt["estimated_shortage_cost"],
-                    potential_savings=opt["potential_savings"],
-                    urgency=opt["urgency"],
-                    reason=opt["reason"],
+                    product_id=int(prod.id),
+                    warehouse_id=int(inv.warehouse_id),
+                    current_stock=int(inv.quantity_on_hand),
+                    optimal_stock=int(opt["optimal_stock"]),
+                    reorder_point=int(opt["reorder_point"]),
+                    safety_stock=int(opt["safety_stock"]),
+                    eoq=int(opt["eoq"]),
+                    recommended_order_qty=int(opt["recommended_order_qty"]),
+                    estimated_holding_cost=_safe_float(opt["estimated_holding_cost"]),
+                    estimated_shortage_cost=_safe_float(opt["estimated_shortage_cost"]),
+                    potential_savings=_safe_float(opt["potential_savings"]),
+                    urgency=str(opt["urgency"]),
+                    reason=str(opt["reason"]),
                     status="Pending",
                 )
             )
@@ -677,11 +677,11 @@ def _score_active_shipments(db: Session, deliv_bundle: dict[str, Any]) -> None:
             ]
         )
         pred = predict_shipment_delay(row_df, deliv_bundle)
-        s.delay_probability = pred["delay_probability"]
-        s.predicted_status = pred["predicted_status"]
-        s.risk_level = pred["risk_level"]
+        s.delay_probability = _safe_float(pred["delay_probability"])
+        s.predicted_status = str(pred["predicted_status"])
+        s.risk_level = str(pred["risk_level"])
         s.contributing_factors_json = {"factors": pred["contributing_factors"], "explanation": pred["business_explanation"]}
-        if s.status != "Preparing" and pred["delay_probability"] >= 0.55:
+        if s.status != "Preparing" and _safe_float(pred["delay_probability"]) >= 0.55:
             s.status = "At Risk"
     db.flush()
 
