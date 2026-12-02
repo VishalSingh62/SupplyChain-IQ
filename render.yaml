@@ -37,7 +37,7 @@ services:
         fromService:
           type: web
           name: supplychain-iq-api
-          property: url
+          envVarKey: RENDER_EXTERNAL_URL
 
 databases:
   - name: supplychain-iq-db
