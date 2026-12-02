@@ -1,4 +1,7 @@
+import ssl
 from collections.abc import Generator
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -9,12 +12,33 @@ class Base(DeclarativeBase):
     pass
 
 
-def _build_engine():
-    settings = get_settings()
-    uri = settings.sqlalchemy_database_uri
-    connect_args = {}
+def normalize_mysql_connect_args(uri: str) -> tuple[str, dict]:
+    """Strip driver-unsupported SSL query params (e.g. ?ssl-mode=REQUIRED) and map to PyMySQL connect_args."""
+    connect_args: dict = {}
     if uri.startswith("sqlite"):
         connect_args["check_same_thread"] = False
+        return uri, connect_args
+
+    parts = urlsplit(uri)
+    params = dict(parse_qsl(parts.query, keep_blank_values=True))
+    ssl_mode = (params.pop("ssl-mode", None) or params.pop("sslmode", None) or params.pop("ssl", None) or "").lower()
+
+    if ssl_mode and ssl_mode not in ("disabled", "disable", "false", "0", "none"):
+        ctx = ssl.create_default_context()
+        if ssl_mode in ("required", "require", "preferred", "true", "1"):
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        connect_args["ssl"] = ctx
+
+    clean_query = urlencode(params)
+    clean_uri = urlunsplit((parts.scheme, parts.netloc, parts.path, clean_query, parts.fragment))
+    return clean_uri, connect_args
+
+
+def _build_engine():
+    settings = get_settings()
+    raw_uri = settings.sqlalchemy_database_uri
+    uri, connect_args = normalize_mysql_connect_args(raw_uri)
     engine = create_engine(
         uri,
         pool_pre_ping=True,

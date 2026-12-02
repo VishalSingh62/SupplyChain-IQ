@@ -4,6 +4,17 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect
 
+from app.database import normalize_mysql_connect_args
+
+
+def test_normalize_hosted_mysql_ssl_uri():
+    uri, args = normalize_mysql_connect_args(
+        "mysql+pymysql://user:pass@mysql.aivencloud.com:12345/defaultdb?ssl-mode=REQUIRED&charset=utf8mb4"
+    )
+    assert "ssl-mode" not in uri
+    assert "charset=utf8mb4" in uri
+    assert "ssl" in args
+
 
 def test_alembic_migration_creates_all_supplychain_tables(tmp_path: Path, monkeypatch):
     db_file = tmp_path / "alembic_verify.db"
