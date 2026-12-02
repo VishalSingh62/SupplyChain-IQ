@@ -6,9 +6,11 @@
 !frontend/.env.example
 backend/.env
 frontend/.env
+.streamlit/secrets.toml
 
-# Python / Virtual Environment / Cache
+# Python / Virtual Environments / Cache
 backend/.venv/
+.venv-streamlit/
 .venv/
 __pycache__/
 **/__pycache__/

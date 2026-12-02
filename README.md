@@ -121,14 +121,29 @@ uvicorn app.main:app --reload --port 8000
 ```
 On startup, FastAPI verifies the schema, seeds initial reference & demonstration data if empty, loads/trains ML `.joblib` artifacts, and exposes interactive Swagger documentation at `http://127.0.0.1:8000/docs`.
 
-### 3. Frontend Setup
+### 3. React Frontend Setup
 ```powershell
 cd frontend
 copy .env.example .env
 npm install
 npm run dev
 ```
-Open `http://localhost:5173`. Demo accounts seeded automatically:
+Open `http://localhost:5173`.
+
+### 4. Streamlit Control Tower Setup (Alternative / Companion UI)
+The Streamlit application ([streamlit_app.py](streamlit_app.py)) consumes the live FastAPI endpoints directly without duplicating ML logic.
+
+```powershell
+python -m venv .venv-streamlit
+.\.venv-streamlit\Scripts\Activate.ps1
+pip install -r requirements-streamlit.txt
+copy .streamlit\secrets.toml.example .streamlit\secrets.toml
+# Set API_BASE_URL in .streamlit/secrets.toml (defaults to http://127.0.0.1:8000)
+streamlit run streamlit_app.py
+```
+Open `http://localhost:8501`.
+
+Demo accounts seeded automatically:
 - **Admin**: `admin@supplychainiq.ai` / `Admin@1234`
 - **Analyst**: `analyst@supplychainiq.ai` / `Analyst@1234`
 
@@ -174,6 +189,19 @@ npm test
 
 ## Deployment
 
-- **Frontend (Vercel)**: Deploy `frontend/` with `VITE_API_BASE_URL` pointing to your backend API URL (`frontend/vercel.json` handles SPA routing).
-- **Backend (Render)**: Deploy `backend/` using `backend/Procfile` (`uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}`), setting hosted MySQL credentials (`DATABASE_URL` or `MYSQL_*`), `JWT_SECRET_KEY`, and `CORS_ORIGINS`.
-- **Database**: Hosted MySQL 8.0 (e.g., Railway, Aiven, AWS RDS, or PlanetScale-compatible MySQL) with `alembic upgrade head`.
+- **Backend (Render via [render.yaml](render.yaml))**:
+  1. Create a Web Service or Blueprint on Render pointing to `VishalSingh62/SupplyChain-IQ` (`rootDir: backend`).
+  2. Configure environment variables: `DATABASE_URL` (your hosted MySQL 8.0 connection string; `mysql://` is automatically normalized to `mysql+pymysql://`), `JWT_SECRET_KEY`, and `CORS_ORIGINS` (including your Vercel and Streamlit URLs).
+  3. Build & start commands from `render.yaml`:
+     - Build: `pip install --upgrade pip && pip install -r requirements.txt`
+     - Start: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+     - Health check: `/api/health`
+- **Streamlit UI (Streamlit Community Cloud)**:
+  1. Go to [share.streamlit.io](https://share.streamlit.io) → **New app**.
+  2. Select Repository: `VishalSingh62/SupplyChain-IQ`, Branch: `main`, Main file path: `streamlit_app.py`.
+  3. Under **Advanced settings → Secrets**, add:
+     ```toml
+     API_BASE_URL = "https://your-supplychain-iq-api.onrender.com"
+     ```
+- **React Frontend (Vercel)**: Deploy `frontend/` with `VITE_API_BASE_URL` pointing to your Render backend URL (`frontend/vercel.json` handles SPA routing).
+- **Database**: Hosted MySQL 8.0 (e.g., Aiven, Railway, AWS RDS).

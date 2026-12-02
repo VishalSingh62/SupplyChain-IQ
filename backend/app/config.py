@@ -39,7 +39,10 @@ class Settings(BaseSettings):
     @property
     def sqlalchemy_database_uri(self) -> str:
         if self.DATABASE_URL:
-            return self.DATABASE_URL
+            url = self.DATABASE_URL.strip()
+            if url.startswith("mysql://"):
+                return "mysql+pymysql://" + url[len("mysql://") :]
+            return url
         user = quote_plus(self.MYSQL_USER)
         password = quote_plus(self.MYSQL_PASSWORD)
         auth = f"{user}:{password}" if self.MYSQL_PASSWORD else user
